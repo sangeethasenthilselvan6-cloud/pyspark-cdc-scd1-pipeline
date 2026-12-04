@@ -1,0 +1,18 @@
+
+# Python virtual environment
+.venv/
+
+# Python cache
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Logs
+logs/
+*.log
+
+# Generated Spark output
+resources/output/
+
+# Spark temporary files
+.sparkStaging/
