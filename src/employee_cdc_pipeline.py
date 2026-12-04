@@ -3,10 +3,10 @@ from pathlib import Path
 import sys
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col
 
 from logger_config import get_logger
 from cdc_transformations import apply_cdc_operations
+from cdc_validations import validate_final_employee_data
 
 
 # ==================================================
@@ -139,31 +139,7 @@ def run_employee_cdc_pipeline():
 
         logger.info(f"Final employee record count: {final_count}")
 
-        # Check for null employee IDs
-        null_id_count = (
-            final_df
-            .filter(col("employee_id").isNull())
-            .count()
-        )
-
-        if null_id_count > 0:
-            raise ValueError(
-                f"Final dataset contains {null_id_count} null employee IDs"
-            )
-
-        # Check for duplicate employee IDs
-        duplicate_count = (
-            final_df
-            .groupBy("employee_id")
-            .count()
-            .filter(col("count") > 1)
-            .count()
-        )
-
-        if duplicate_count > 0:
-            raise ValueError(
-                f"Final dataset contains {duplicate_count} duplicate employee IDs"
-            )
+        validate_final_employee_data(final_df)
 
         logger.info("Final data validation successful")
 

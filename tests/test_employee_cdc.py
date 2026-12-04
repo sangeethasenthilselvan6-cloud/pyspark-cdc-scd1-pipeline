@@ -10,6 +10,7 @@ from pyspark.sql.types import (
 )
 from pyspark.sql.functions import col
 from src.cdc_transformations import apply_cdc_operations
+from src.cdc_validations import validate_final_employee_data
 
 
 @pytest.fixture(scope="module")
@@ -205,3 +206,46 @@ def test_invalid_cdc_operation_is_detected(spark):
     )
 
     assert invalid_operations.count() == 1
+
+
+def test_valid_employee_data(spark):
+    data = [
+        (1, "Arun", "IT", 60000),
+        (2, "Priya", "HR", 55000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    # Should not raise an exception
+    validate_final_employee_data(df)
+
+
+def test_null_employee_id_is_detected(spark):
+    data = [
+        (None, "Arun", "IT", 60000),
+        (2, "Priya", "HR", 55000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    with pytest.raises(ValueError, match="null employee IDs"):
+        validate_final_employee_data(df)
+
+
+def test_duplicate_employee_id_is_detected(spark):
+    data = [
+        (1, "Arun", "IT", 60000),
+        (1, "Priya", "HR", 55000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    with pytest.raises(ValueError, match="duplicate employee IDs"):
+        validate_final_employee_data(df)
+
