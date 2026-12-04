@@ -4,9 +4,25 @@ import sys
 
 from pyspark.sql import SparkSession
 
-from logger_config import get_logger
-from cdc_transformations import apply_cdc_operations
-from cdc_validations import validate_final_employee_data
+try:
+    from .logger_config import get_logger
+    from .cdc_transformations import apply_cdc_operations
+    from .cdc_validations import (
+        validate_employee_data_quality,
+        validate_employee_schema,
+        validate_employee_nulls,
+        validate_cdc_operations
+    )
+
+except ImportError:
+    from logger_config import get_logger
+    from cdc_transformations import apply_cdc_operations
+    from cdc_validations import (
+        validate_employee_data_quality,
+        validate_employee_schema,
+        validate_employee_nulls,
+        validate_cdc_operations
+    )
 
 
 # ==================================================
@@ -121,6 +137,14 @@ def run_employee_cdc_pipeline():
 
         logger.info("Input schema validation successful")
 
+        logger.info("Validating incoming CDC data")
+
+        validate_employee_schema(updates_df)
+        validate_employee_nulls(updates_df)
+        validate_cdc_operations(updates_df)
+
+        logger.info("Incoming CDC data quality validation successful")
+
         # --------------------------------------------------
         # 8. APPLY CDC TRANSFORMATIONS
         # --------------------------------------------------
@@ -139,9 +163,9 @@ def run_employee_cdc_pipeline():
 
         logger.info(f"Final employee record count: {final_count}")
 
-        validate_final_employee_data(final_df)
+        validate_employee_data_quality(final_df)
 
-        logger.info("Final data validation successful")
+        logger.info("Final employee data quality validation successful")
 
         # --------------------------------------------------
         # 10. WRITE FINAL DATA TO PARQUET

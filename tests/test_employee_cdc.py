@@ -1,6 +1,8 @@
 
 import pytest
 
+import src.employee_cdc_pipeline as pipeline
+
 from pyspark.sql import SparkSession
 from pyspark.sql.types import (
     StructType,
@@ -10,10 +12,15 @@ from pyspark.sql.types import (
 )
 from pyspark.sql.functions import col
 from src.cdc_transformations import apply_cdc_operations
-from src.cdc_validations import validate_final_employee_data
+from src.cdc_validations import (
+    validate_final_employee_data,
+    validate_employee_schema
+)
+from src.cdc_validations import validate_employee_nulls
+from src.cdc_validations import validate_employee_business_rules
+from src.cdc_validations import validate_cdc_operations
 
-
-@pytest.fixture(scope="module")
+@pytest.fixture
 def spark():
 
     session = (
@@ -232,14 +239,17 @@ def test_null_employee_id_is_detected(spark):
 
     df = spark.createDataFrame(data, columns)
 
-    with pytest.raises(ValueError, match="null employee IDs"):
+    with pytest.raises(ValueError, match="Null values detected in employee data"):
         validate_final_employee_data(df)
 
 
 def test_duplicate_employee_id_is_detected(spark):
+    from src.cdc_validations import validate_duplicate_employee_ids
+
     data = [
         (1, "Arun", "IT", 60000),
-        (1, "Priya", "HR", 55000)
+        (1, "Priya", "HR", 55000),
+        (2, "David", "Finance", 50000)
     ]
 
     columns = ["employee_id", "name", "department", "salary"]
@@ -247,5 +257,221 @@ def test_duplicate_employee_id_is_detected(spark):
     df = spark.createDataFrame(data, columns)
 
     with pytest.raises(ValueError, match="duplicate employee IDs"):
-        validate_final_employee_data(df)
+        validate_duplicate_employee_ids(df)
 
+def test_missing_initial_file_returns_false(monkeypatch, tmp_path):
+
+    # Point the initial file to a nonexistent temporary file
+    monkeypatch.setattr(
+        pipeline,
+        "INITIAL_PATH",
+        tmp_path / "missing_initial.csv"
+    )
+
+    # Point the updates file to another nonexistent temporary file
+    monkeypatch.setattr(
+        pipeline,
+        "UPDATES_PATH",
+        tmp_path / "updates.csv"
+    )
+
+    result = pipeline.run_employee_cdc_pipeline()
+
+    assert result is False
+
+def test_missing_updates_file_returns_false(monkeypatch, tmp_path):
+
+    # Create a temporary initial file
+    initial_file = tmp_path / "employees_initial.csv"
+    initial_file.write_text(
+        "employee_id,name,department,salary\n"
+        "101,John,IT,50000\n"
+    )
+
+    monkeypatch.setattr(
+        pipeline,
+        "INITIAL_PATH",
+        initial_file
+    )
+
+    monkeypatch.setattr(
+        pipeline,
+        "UPDATES_PATH",
+        tmp_path / "missing_updates.csv"
+    )
+
+    result = pipeline.run_employee_cdc_pipeline()
+
+    assert result is False    
+
+def test_missing_required_columns_returns_false(monkeypatch, tmp_path):
+
+    # Create initial CSV with missing salary column
+    initial_file = tmp_path / "employees_initial.csv"
+
+    initial_file.write_text(
+        "employee_id,name,department\n"
+        "101,John,IT\n"
+    )
+
+    # Create valid CDC updates CSV
+    updates_file = tmp_path / "employees_updates.csv"
+
+    updates_file.write_text(
+        "employee_id,name,department,salary,operation\n"
+        "101,John,IT,55000,UPDATE\n"
+    )
+
+    monkeypatch.setattr(
+        pipeline,
+        "INITIAL_PATH",
+        initial_file
+    )
+
+    monkeypatch.setattr(
+        pipeline,
+        "UPDATES_PATH",
+        updates_file
+    )
+
+    result = pipeline.run_employee_cdc_pipeline()
+
+    assert result is False    
+
+
+def test_valid_employee_schema(spark):
+
+    schema = StructType([
+        StructField("employee_id", IntegerType(), True),
+        StructField("name", StringType(), True),
+        StructField("department", StringType(), True),
+        StructField("salary", IntegerType(), True)
+    ])
+
+    data = [
+        (101, "John", "IT", 50000)
+    ]
+
+    df = spark.createDataFrame(data, schema)
+
+    validate_employee_schema(df)
+
+def test_employee_schema_detects_missing_columns(spark):
+
+    schema = StructType([
+        StructField("employee_id", IntegerType(), True),
+        StructField("name", StringType(), True),
+        StructField("department", StringType(), True)
+    ])
+
+    data = [
+        (101, "John", "IT")
+    ]
+
+    df = spark.createDataFrame(data, schema)
+
+    with pytest.raises(
+        ValueError,
+        match="Missing required columns"
+    ):
+        validate_employee_schema(df)
+
+
+def test_employee_data_without_nulls(spark):
+    data = [
+        (101, "John", "IT", 50000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    validate_employee_nulls(df)
+
+
+def test_employee_null_values_are_detected(spark):
+    data = [
+        (101, "John", None, 50000),
+        (102, None, "HR", 55000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    with pytest.raises(ValueError, match="Null values detected"):
+        validate_employee_nulls(df)
+
+
+def test_valid_employee_salary(spark):
+    data = [
+        (101, "John", "IT", 50000),
+        (102, "Priya", "HR", 60000)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    validate_employee_business_rules(df)
+
+
+def test_invalid_employee_salary_is_detected(spark):
+    data = [
+        (101, "John", "IT", 50000),
+        (102, "Priya", "HR", -5000),
+        (103, "David", "Finance", 0)
+    ]
+
+    columns = ["employee_id", "name", "department", "salary"]
+
+    df = spark.createDataFrame(data, columns)
+
+    with pytest.raises(ValueError, match="Invalid salary detected"):
+        validate_employee_business_rules(df)
+
+
+def test_valid_cdc_operations(spark):
+
+    data = [
+        (101, "INSERT"),
+        (102, "UPDATE"),
+        (103, "DELETE")
+    ]
+
+    schema = ["employee_id", "operation"]
+
+    df = spark.createDataFrame(data, schema)
+
+    validate_cdc_operations(df)
+
+
+def test_invalid_cdc_operation_is_rejected(spark):
+
+    data = [
+        (101, "UPSERT")
+    ]
+
+    schema = ["employee_id", "operation"]
+
+    df = spark.createDataFrame(data, schema)
+
+    with pytest.raises(ValueError, match="Invalid CDC operations"):
+        validate_cdc_operations(df)
+
+
+def test_null_cdc_operation_is_rejected(spark):
+
+    data = [
+        (101, None)
+    ]
+
+    schema = StructType([
+        StructField("employee_id", IntegerType(), True),
+        StructField("operation", StringType(), True)
+    ])
+
+    df = spark.createDataFrame(data, schema)
+
+    with pytest.raises(ValueError, match="Invalid CDC operations"):
+        validate_cdc_operations(df)
