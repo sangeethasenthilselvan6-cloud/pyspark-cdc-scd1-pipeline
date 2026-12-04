@@ -1,0 +1,5 @@
+employee_id,name,department,salary,operation
+101,John,IT,52000,UPDATE
+103,Sarah,Finance,60000,DELETE
+106,Anita,HR,48000,INSERT
+107,Ravi,IT,65000,INSERT
